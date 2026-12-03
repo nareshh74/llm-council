@@ -1,4 +1,7 @@
 import os
+import shutil
+import subprocess
+import sys
 from threading import Lock
 from unittest.mock import AsyncMock, Mock
 
@@ -20,13 +23,15 @@ def restart_mocks(monkeypatch):
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost", "testclient"])
-def test_restart_accepts_local_clients(host, restart_mocks):
+@pytest.mark.parametrize("origin", ["http://localhost:5173", "http://127.0.0.1:5173", "http://127.0.0.1:3000"])
+def test_restart_accepts_local_clients(host, origin, restart_mocks):
     spawn, shutdown = restart_mocks
     with TestClient(app, base_url="http://localhost", client=(host, 50000)) as client:
         assert client.get("/").json()["pid"] == os.getpid()
-        response = client.post("/api/restart", json={}, headers={"Origin": "http://localhost:5173"})
+        response = client.post("/api/restart", json={}, headers={"Origin": origin})
 
     assert response.status_code == 202
+    assert response.headers["connection"] == "close"
     assert response.json() == {"status": "restarting", "pid": os.getpid()}
     spawn.assert_called_once()
     shutdown.assert_awaited_once()
@@ -60,9 +65,10 @@ def test_duplicate_restart_does_not_spawn_again(restart_mocks):
     shutdown.assert_awaited_once()
 
 
-def test_failed_spawn_keeps_backend_running_and_allows_retry(restart_mocks):
+@pytest.mark.parametrize("error", [OSError, ValueError])
+def test_failed_spawn_keeps_backend_running_and_allows_retry(restart_mocks, error):
     spawn, shutdown = restart_mocks
-    spawn.side_effect = [OSError("cannot start helper"), None]
+    spawn.side_effect = [error("cannot start helper"), None]
     with TestClient(app) as client:
         assert client.post("/api/restart").status_code == 503
         shutdown.assert_not_awaited()
@@ -92,3 +98,36 @@ def test_restart_preserves_host_and_port(monkeypatch, restart_mocks, args):
     spawn.assert_called_once_with([
         restart.sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "::1", "--port", "18001",
     ])
+
+
+@pytest.mark.parametrize("args", [["--port"], ["--port", "invalid"]])
+def test_malformed_port_falls_back_to_default(monkeypatch, args):
+    monkeypatch.setattr(restart.sys, "argv", ["uvicorn", *args])
+    monkeypatch.setattr(restart, "_startup_env", {})
+    assert restart._server_address() == ("127.0.0.1", 8001)
+
+
+def test_restart_reloads_dotenv_after_config_first_import(tmp_path, monkeypatch):
+    backend = tmp_path / "backend"
+    backend.mkdir()
+    for name in ("config.py", "restart.py"):
+        shutil.copyfile(restart._root / "backend" / name, backend / name)
+    (tmp_path / ".env").write_text("COUNCIL_DATA_DIR=old-data\n", encoding="utf-8")
+    monkeypatch.delenv("COUNCIL_DATA_DIR", raising=False)
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+    subprocess.run(
+        [sys.executable, "-c", """
+import sys
+from pathlib import Path
+from backend import config, restart
+
+assert config.DATA_DIR == 'old-data'
+Path('.env').write_text('COUNCIL_DATA_DIR=new-data\\n', encoding='utf-8')
+with restart._spawn_detached([
+    sys.executable, '-c',
+    'from backend.config import DATA_DIR; assert DATA_DIR == \"new-data\", DATA_DIR',
+]) as replacement:
+    assert replacement.wait(timeout=5) == 0
+"""],
+        cwd=tmp_path, check=True, timeout=15,
+    )

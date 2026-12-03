@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import './Sidebar.css';
 
@@ -13,20 +13,38 @@ export default function Sidebar({
   const [query, setQuery] = useState('');
   const [restartLabel, setRestartLabel] = useState('Restart Council');
   const [restartError, setRestartError] = useState('');
+  const restartController = useRef(null);
+  const resetTimer = useRef(null);
   const restartPending = restartLabel === 'Restarting...';
   const restartComplete = restartLabel === 'Restarted';
 
+  useEffect(() => () => {
+    restartController.current?.abort();
+    restartController.current = null;
+    clearTimeout(resetTimer.current);
+  }, []);
+
   const handleRestart = async () => {
+    if (restartController.current) return;
+    const controller = new AbortController();
+    restartController.current = controller;
+    const { signal } = controller;
     setRestartError('');
     setRestartLabel('Restarting...');
 
     try {
-      const { pid } = await api.restartCouncil();
-      await api.waitForRestart(pid);
+      const { pid } = await api.restartCouncil({ signal });
+      await api.waitForRestart(pid, { signal });
+      if (signal.aborted) return;
       setRestartLabel('Restarted');
       onRestarted();
-      setTimeout(() => setRestartLabel('Restart Council'), 2500);
+      resetTimer.current = setTimeout(() => {
+        restartController.current = null;
+        setRestartLabel('Restart Council');
+      }, 2500);
     } catch (error) {
+      if (signal.aborted) return;
+      restartController.current = null;
       setRestartLabel('Restart Council');
       setRestartError(error.message);
     }
@@ -86,7 +104,6 @@ export default function Sidebar({
         <button
           className="restart-council-btn"
           type="button"
-          aria-label={restartLabel}
           disabled={isCouncilBusy || restartPending || restartComplete}
           onClick={handleRestart}
         >
