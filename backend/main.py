@@ -8,7 +8,9 @@ from typing import List, Dict, Any, Optional
 import uuid
 import json
 import asyncio
+import os
 
+from .restart import router as restart_router
 from . import otel_lite
 from . import storage
 from . import knowledge
@@ -18,6 +20,7 @@ from . import activity
 from .council import run_full_council, generate_conversation_title, stage1_collect_responses, stage2_collect_rankings, stage3_synthesize_final, calculate_aggregate_rankings
 
 app = FastAPI(title="LLM Council API")
+app.include_router(restart_router)
 otel_lite.init("llm-council")
 otel_lite.install_log_correlation()
 app.add_middleware(otel_lite.TraceMiddleware)
@@ -63,7 +66,7 @@ class Conversation(BaseModel):
 @app.get("/")
 async def root():
     """Health check endpoint."""
-    return {"status": "ok", "service": "LLM Council API"}
+    return {"status": "ok", "service": "LLM Council API", "pid": os.getpid()}
 
 
 @app.get("/api/conversations", response_model=List[ConversationMetadata])

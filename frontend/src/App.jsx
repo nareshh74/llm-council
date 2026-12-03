@@ -206,6 +206,8 @@ function App() {
         currentConversationId={currentConversationId}
         onSelectConversation={handleSelectConversation}
         onNewConversation={handleNewConversation}
+        onRestarted={loadConversations}
+        isCouncilBusy={isLoading}
       />
       <ChatInterface
         conversation={currentConversation}

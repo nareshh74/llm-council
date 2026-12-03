@@ -88,6 +88,11 @@ npm run dev
 
 Then open http://localhost:5173 in your browser.
 
+After saving changes to `.env` or `backend/config.py`, select **Restart Council**
+in the sidebar to reload the local backend. This is for the standard single-process
+server. Use your process manager to restart supervised, reload-mode, or multi-worker
+servers. Variables set in the launch environment still take precedence over `.env`.
+
 ### Windows
 
 After installing dependencies and creating `.env`, run from PowerShell:
