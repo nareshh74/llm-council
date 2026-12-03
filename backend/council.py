@@ -162,7 +162,8 @@ async def stage3_synthesize_final(
     user_query: str,
     stage1_results: List[Dict[str, Any]],
     stage2_results: List[Dict[str, Any]],
-    history: List[Dict[str, Any]] = ()
+    history: List[Dict[str, Any]] = (),
+    draw: bool = True
 ) -> Dict[str, Any]:
     """
     Stage 3: Chairman synthesizes final response.
@@ -186,6 +187,7 @@ async def stage3_synthesize_final(
         for result in stage2_results
     ])
 
+    DIAGRAM_HINT = " When an architecture, pipeline or step-by-step flow is easier to grasp as a picture, call draw_diagram once and place ![caption](diagram:ID) in your answer. Do not draw for simple answers:"
     chairman_prompt = f"""You are the Chairman of an LLM Council. Multiple AI models have provided responses to a user's question, and then ranked each other's responses.
 
 {history_text(history)}Original Question: {user_query}
@@ -201,23 +203,24 @@ Your task as Chairman is to synthesize all of this information into a single, co
 - The peer rankings and what they reveal about response quality
 - Any patterns of agreement or disagreement
 
-Provide a clear, well-reasoned final answer that represents the council's collective wisdom. Format it in Markdown. When an architecture, pipeline or step-by-step flow is easier to grasp as a picture, call draw_diagram once and place ![caption](diagram:ID) in your answer. Do not draw for simple answers:"""
+Provide a clear, well-reasoned final answer that represents the council's collective wisdom. Format it in Markdown.{DIAGRAM_HINT if draw else ''}"""
 
     messages = [{"role": "user", "content": chairman_prompt}]
 
     # Query the chairman model
-    response = await query_model(CHAIRMAN_MODEL, messages, draw=True, style=True)
+    response = await query_model(CHAIRMAN_MODEL, messages, draw=draw, style=True)
 
     if response is None:
         # Fallback if chairman fails
         return {
             "model": CHAIRMAN_MODEL,
-            "response": "Error: Unable to generate final synthesis."
+            "response": "Error: Unable to generate final synthesis.",
+            "error": True
         }
 
     return {
         "model": CHAIRMAN_MODEL,
-        "response": attach_diagrams(response.get('content', ''), response.get('diagrams') or [])
+        "response": attach_diagrams(response.get('content', ''), response.get('diagrams') or []) if draw else response.get('content', '')
     }
 
 
@@ -343,7 +346,7 @@ Title:"""
     return title
 
 
-async def run_full_council(user_query: str, history: List[Dict[str, Any]] = ()) -> Tuple[List, List, Dict, Dict]:
+async def run_full_council(user_query: str, history: List[Dict[str, Any]] = (), draw: bool = True) -> Tuple[List, List, Dict, Dict]:
     """
     Run the complete 3-stage council process.
 
@@ -374,7 +377,8 @@ async def run_full_council(user_query: str, history: List[Dict[str, Any]] = ()) 
         user_query,
         stage1_results,
         stage2_results,
-        history
+        history,
+        draw=draw
     )
 
     # Prepare metadata
