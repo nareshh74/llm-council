@@ -112,3 +112,22 @@ Use the checkout as its working directory. This runs after sign-in, not before.
 - **Frontend:** React + Vite, react-markdown for rendering
 - **Storage:** JSON files in `data/conversations/`
 - **Package Management:** uv for Python, npm for JavaScript
+
+## MCP server
+
+Exposes one tool, `llm-council` (input: `question`, string). It runs the full 3-stage council and returns Markdown with options considered, pros and cons, and a final recommendation. Models and keys come from `.env` / `backend/config.py` as usual.
+
+Run (stdio): `uv run --no-sync python -m backend.mcp_server`
+
+Client config:
+
+```json
+{
+  "mcpServers": {
+    "llm-council": {
+      "command": "uv",
+      "args": ["run", "--no-sync", "--directory", "<path-to-llm-council>", "python", "-m", "backend.mcp_server"]
+    }
+  }
+}
+```

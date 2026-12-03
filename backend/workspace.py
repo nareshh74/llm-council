@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -85,7 +86,7 @@ class Workspace:
                     self.schemas.append({"type": "function", "function": {
                         "name": name, "description": t.description or "", "parameters": t.inputSchema}})
             except Exception as e:
-                print(f"MCP server {server} failed: {e}")
+                print(f"MCP server {server} failed: {e}", file=sys.stderr)
 
     async def call(self, name: str, args: dict) -> str:
         try:
