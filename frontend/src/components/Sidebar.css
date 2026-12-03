@@ -91,3 +91,49 @@
   border-radius: 6px;
   font-size: 13px;
 }
+
+.sidebar-footer {
+  padding: 16px;
+  border-top: 1px solid #e0e0e0;
+}
+
+.restart-council-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background: #fff;
+  color: #333;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.restart-council-btn:hover:not(:disabled) {
+  background: #f0f0f0;
+}
+
+.restart-council-btn:focus-visible {
+  outline: 2px solid #357abd;
+  outline-offset: 2px;
+}
+
+.restart-council-btn:disabled {
+  background: #f0f0f0;
+  color: #666;
+  cursor: default;
+}
+
+.restart-council-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.restart-council-error {
+  margin: 8px 0 0;
+  color: #b42318;
+  font-size: 13px;
+}

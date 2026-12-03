@@ -2,9 +2,48 @@
  * API client for the LLM Council backend.
  */
 
-export const API_BASE = 'http://localhost:8001';
+export const API_BASE = import.meta.env.VITE_COUNCIL_API_URL || 'http://localhost:8001';
 
 export const api = {
+  async restartCouncil({ signal } = {}) {
+    const timeout = AbortSignal.timeout(5000);
+    const response = await fetch(`${API_BASE}/api/restart`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    }).catch(() => {
+      throw new Error('Could not reach Council to request a restart.');
+    });
+    if (response.status !== 202) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.detail || 'Could not restart Council.');
+    }
+    return response.json();
+  },
+
+  async waitForRestart(previousPid, { signal } = {}) {
+    const deadline = performance.now() + 15000;
+    while (performance.now() < deadline) {
+      signal?.throwIfAborted();
+      const remaining = Math.ceil(deadline - performance.now());
+      const timeout = AbortSignal.timeout(Math.max(1, Math.min(remaining, 1000)));
+      const response = await fetch(`${API_BASE}/`, {
+        cache: 'no-store',
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      }).catch(() => null);
+      if (response?.ok) {
+        const health = await response.json().catch(() => null);
+        if (health?.status === 'ok' && Number.isInteger(health.pid) && health.pid !== previousPid) {
+          return;
+        }
+      }
+      signal?.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    throw new Error('Council did not come back within 15 seconds. If it stays offline, start it manually.');
+  },
+
   /**
    * List all conversations.
    */
