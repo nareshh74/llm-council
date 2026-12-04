@@ -24,7 +24,8 @@ async def query_model(
     timeout: float = 120.0,
     use_tools: bool = False,
     draw: bool = False,
-    style: bool = False
+    style: bool = False,
+    thinking_prompt: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Query a single model via OpenRouter API.
@@ -36,6 +37,7 @@ async def query_model(
         use_tools: Give the model the workspace folder context and tools (if a folder is set)
         draw: Give the model the draw_diagram tool
         style: Add the startup skills (used for the calls that write the answer the user reads)
+        thinking_prompt: Override the default thinking skills system prompt ("" omits it; None uses default)
 
     Returns:
         Response dict with 'content' and optional 'reasoning_details', or None if failed
@@ -47,7 +49,8 @@ async def query_model(
 
     ws = workspace.get() if use_tools else None
     drawn = []
-    system = "\n\n".join(x for x in (THINKING, STARTUP if style else "", ws and ws.context) if x)
+    thinking_sys = THINKING if thinking_prompt is None else thinking_prompt
+    system = "\n\n".join(x for x in (thinking_sys, STARTUP if style else "", ws and ws.context) if x)
     if system:
         messages = [{"role": "system", "content": system}] + messages
 
@@ -121,7 +124,9 @@ async def query_models_parallel(
     models: List[str],
     messages: List[Dict[str, str]],
     use_tools: bool = False,
-    style: bool = False
+    style: bool = False,
+    thinking_prompt: Optional[str] = None,
+    per_model_thinking: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Optional[Dict[str, Any]]]:
     """
     Query multiple models in parallel.
@@ -131,10 +136,21 @@ async def query_models_parallel(
         messages: List of message dicts to send to each model
         use_tools: Pass through to query_model
         style: Pass through to query_model
+        thinking_prompt: Shared thinking prompt override for all models
+        per_model_thinking: Optional per-model thinking prompt overrides
 
     Returns:
         Dict mapping model identifier to response dict (or None if failed)
     """
-    tasks = [query_model(model, messages, use_tools=use_tools, style=style) for model in models]
+    tasks = [
+        query_model(
+            model,
+            messages,
+            use_tools=use_tools,
+            style=style,
+            thinking_prompt=(per_model_thinking or {}).get(model, thinking_prompt),
+        )
+        for model in models
+    ]
     responses = await asyncio.gather(*tasks)
     return {model: response for model, response in zip(models, responses)}
