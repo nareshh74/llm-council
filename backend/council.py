@@ -2,9 +2,10 @@
 
 import re
 
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Optional, Tuple
 from .openrouter import query_models_parallel, query_model
 from .config import COUNCIL_MODELS, CHAIRMAN_MODEL
+from . import thinking
 
 
 DIAGRAM_REF = re.compile(r"!\[([^\]]*)\]\(diagram:([0-9a-zA-Z]+)\)")
@@ -50,7 +51,18 @@ def history_text(history: List[Dict[str, Any]]) -> str:
     return "Conversation so far:\n" + "\n\n".join(lines) + "\n\n"
 
 
-async def stage1_collect_responses(user_query: str, history: List[Dict[str, Any]] = ()) -> List[Dict[str, Any]]:
+async def plan_lenses(user_query: str, history: List[Dict[str, Any]] = ()) -> Dict[str, Any]:
+    """Select complementary thinking-skill lenses for the query and assign them across council models."""
+    selected = await thinking.select_lenses(user_query, history_text(history), query_model, CHAIRMAN_MODEL)
+    assignments = thinking.assign_lenses(COUNCIL_MODELS, selected)
+    return {"selected": selected, "assignments": assignments}
+
+
+async def stage1_collect_responses(
+    user_query: str,
+    history: List[Dict[str, Any]] = (),
+    lenses: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
     """
     Stage 1: Collect individual responses from all council models.
 
@@ -58,21 +70,39 @@ async def stage1_collect_responses(user_query: str, history: List[Dict[str, Any]
         user_query: The user's question
 
     Returns:
-        List of dicts with 'model' and 'response' keys
+        List of dicts with 'model', 'response', and optional 'thinking_skill' keys
     """
+    if lenses is None:
+        lenses = await plan_lenses(user_query, history)
+    assignments = lenses.get("assignments") or {}
+    per_model_thinking = (
+        {m: thinking.format_lens_prompt(slug) for m, slug in assignments.items()}
+        if assignments
+        else None
+    )
+
     messages = history_messages(history) + [{"role": "user", "content": user_query}]
 
     # Query all models in parallel
-    responses = await query_models_parallel(COUNCIL_MODELS, messages, use_tools=True, style=True)
+    responses = await query_models_parallel(
+        COUNCIL_MODELS,
+        messages,
+        use_tools=True,
+        style=True,
+        per_model_thinking=per_model_thinking,
+    )
 
     # Format results
     stage1_results = []
     for model, response in responses.items():
         if response is not None:  # Only include successful responses
-            stage1_results.append({
+            item = {
                 "model": model,
                 "response": response.get('content', '')
-            })
+            }
+            if model in assignments:
+                item["thinking_skill"] = assignments[model]
+            stage1_results.append(item)
 
     return stage1_results
 
@@ -163,7 +193,8 @@ async def stage3_synthesize_final(
     stage1_results: List[Dict[str, Any]],
     stage2_results: List[Dict[str, Any]],
     history: List[Dict[str, Any]] = (),
-    draw: bool = True
+    draw: bool = True,
+    selected_lenses: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Stage 3: Chairman synthesizes final response.
@@ -176,9 +207,16 @@ async def stage3_synthesize_final(
     Returns:
         Dict with 'model' and 'response' keys
     """
+    if selected_lenses is None:
+        selected_lenses = list(dict.fromkeys(
+            r["thinking_skill"] for r in stage1_results if r.get("thinking_skill")
+        ))
+
     # Build comprehensive context for chairman
     stage1_text = "\n\n".join([
-        f"Model: {result['model']}\nResponse: {result['response']}"
+        f"Model: {result['model']}"
+        + (f" (Lens: {result['thinking_skill']})" if result.get("thinking_skill") else "")
+        + f"\nResponse: {result['response']}"
         for result in stage1_results
     ])
 
@@ -208,7 +246,8 @@ Provide a clear, well-reasoned final answer that represents the council's collec
     messages = [{"role": "user", "content": chairman_prompt}]
 
     # Query the chairman model
-    response = await query_model(CHAIRMAN_MODEL, messages, draw=draw, style=True)
+    chair_thinking = thinking.format_chairman_prompt(selected_lenses) if selected_lenses else None
+    response = await query_model(CHAIRMAN_MODEL, messages, draw=draw, style=True, thinking_prompt=chair_thinking)
 
     if response is None:
         # Fallback if chairman fails
@@ -356,8 +395,9 @@ async def run_full_council(user_query: str, history: List[Dict[str, Any]] = (), 
     Returns:
         Tuple of (stage1_results, stage2_results, stage3_result, metadata)
     """
-    # Stage 1: Collect individual responses
-    stage1_results = await stage1_collect_responses(user_query, history)
+    # Stage 1: Route thinking lenses and collect individual responses
+    lenses = await plan_lenses(user_query, history)
+    stage1_results = await stage1_collect_responses(user_query, history, lenses=lenses)
 
     # If no models responded successfully, return error
     if not stage1_results:
@@ -378,7 +418,8 @@ async def run_full_council(user_query: str, history: List[Dict[str, Any]] = (), 
         stage1_results,
         stage2_results,
         history,
-        draw=draw
+        draw=draw,
+        selected_lenses=lenses["selected"],
     )
 
     # Prepare metadata
@@ -386,5 +427,7 @@ async def run_full_council(user_query: str, history: List[Dict[str, Any]] = (), 
         "label_to_model": label_to_model,
         "aggregate_rankings": aggregate_rankings
     }
+    if lenses["selected"]:
+        metadata["thinking_skills"] = lenses
 
     return stage1_results, stage2_results, stage3_result, metadata
